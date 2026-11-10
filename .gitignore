@@ -1,0 +1,19 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.log
+*.db
+
+# Generated packaging and build output
+*.egg-info/
+build/
+dist/
+
+# Local Supabase CLI project state
+supabase/.temp/
