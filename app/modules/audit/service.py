@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import not_found
@@ -65,16 +65,18 @@ async def list_events(
     }.items():
         if value is not None:
             query = query.where(getattr(AuditEvent, key) == value)
-    if cursor is not None:
-        query = query.where(AuditEvent.id < cursor)
     if from_:
         query = query.where(AuditEvent.occurred_at >= from_)
     if to:
         query = query.where(AuditEvent.occurred_at <= to)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    if cursor is not None:
+        query = query.where(AuditEvent.id < cursor)
     rows = list((await db.scalars(query.order_by(AuditEvent.id.desc()).limit(limit + 1))).all())
     return {
         "data": [serialize(row) for row in rows[:limit]],
         "next_cursor": str(rows[limit - 1].id) if len(rows) > limit else None,
+        "total": total,
     }
 
 

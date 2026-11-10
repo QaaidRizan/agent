@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_role
-from app.api.schemas import Page
+from app.api.schemas import DEFAULT_PAGE_SIZE, Page
 from app.core.security import Ctx
 from app.db.session import get_db
 from app.modules.tools import service
@@ -25,7 +25,7 @@ router = APIRouter(prefix="/tools", tags=["tools"])
 async def list_tools(
     scope: str | None = None,
     enabled: bool | None = None,
-    limit: int = 25,
+    limit: int = DEFAULT_PAGE_SIZE,
     cursor: UUID | None = None,
     db: AsyncSession = Depends(get_db),
     ctx: Ctx = Depends(require_role("viewer")),

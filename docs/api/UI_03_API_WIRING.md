@@ -130,7 +130,7 @@ All paths below are relative to `/api/v1`. Standard lists return `{data,next_cur
 | All selected-client runs | `GET /runs` | `agent_id`, `status`, `from`, `to`, `limit`, `cursor` |
 | Run detail with steps | `GET /runs/{id}` | None; response includes `steps` |
 
-`limit` defaults to 25 and accepts 1-100. Keep `next_cursor` unchanged and supply it to the next request; stop when null. Run history defaults to `started_at DESC, id DESC`, so the newest runs appear first; the UUID cursor preserves that order across pages. Reset cursors when filters/client change; deduplicate appended rows by ID. Other lists retain their documented ordering. There is no total count, server text search, or arbitrary sort parameter.
+`limit` defaults to 10 and accepts 1-100. Lists return `total` for the selected tenant and filters before applying the cursor, allowing an exact page count. Keep `next_cursor` unchanged and supply it to the next request; stop when null. Run history defaults to `started_at DESC, id DESC`, so the newest runs appear first; the UUID cursor preserves that order across pages. Reset cursors when filters/client or page size change; deduplicate appended rows by ID. Other lists retain their documented ordering. There is no server text search or arbitrary sort parameter.
 
 ## 3. Request construction and form contracts
 

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_role
-from app.api.schemas import Page
+from app.api.schemas import DEFAULT_PAGE_SIZE, Page
 from app.core.security import Ctx, require_client
 from app.db.session import get_db
 from app.modules.agents.model_selection import execution_config
@@ -38,7 +38,7 @@ async def list_runs(
     status: str | None = None,
     from_: datetime | None = Query(None, alias="from"),
     to: datetime | None = None,
-    limit: int = 25,
+    limit: int = DEFAULT_PAGE_SIZE,
     cursor: UUID | None = None,
     db: AsyncSession = Depends(get_db),
     ctx: Ctx = Depends(require_role("viewer")),
@@ -78,7 +78,7 @@ async def get_run_audit(
 async def list_agent_runs(
     agent_id: UUID,
     status: str | None = None,
-    limit: int = 25,
+    limit: int = DEFAULT_PAGE_SIZE,
     cursor: UUID | None = None,
     db: AsyncSession = Depends(get_db),
     ctx: Ctx = Depends(require_role("viewer")),

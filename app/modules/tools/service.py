@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator, ValidationError
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,22 +78,19 @@ async def list_tools(
 ):
     if scope not in {None, "client", "internal"} or not 1 <= limit <= 100:
         raise HTTPException(400, "Invalid filter")
-    query = (
-        select(Tool)
-        .where(or_(Tool.client_id == require_client(ctx), Tool.scope == "internal"))
-        .order_by(Tool.id)
-        .limit(limit + 1)
-    )
+    query = select(Tool).where(or_(Tool.client_id == require_client(ctx), Tool.scope == "internal"))
     if scope:
         query = query.where(Tool.scope == scope)
     if enabled is not None:
         query = query.where(Tool.enabled == enabled)
+    total = await db.scalar(select(func.count()).select_from(query.order_by(None).subquery()))
     if cursor:
         query = query.where(Tool.id > cursor)
-    rows = list((await db.scalars(query)).all())
+    rows = list((await db.scalars(query.order_by(Tool.id).limit(limit + 1))).all())
     return {
         "data": [serialize(x) for x in rows[:limit]],
         "next_cursor": str(rows[limit - 1].id) if len(rows) > limit else None,
+        "total": total,
     }
 
 

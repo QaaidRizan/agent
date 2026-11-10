@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_role
-from app.api.schemas import Page
+from app.api.schemas import DEFAULT_PAGE_SIZE, Page
 from app.core.security import Ctx
 from app.db.session import get_db
 from app.modules.connections import service
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/connections", tags=["connections"])
 
 @router.get("", response_model=Page[ConnectionResponse], response_model_exclude_unset=True)
 async def list_connections(
-    limit: int = 25,
+    limit: int = DEFAULT_PAGE_SIZE,
     cursor: UUID | None = None,
     db: AsyncSession = Depends(get_db),
     ctx: Ctx = Depends(require_role("viewer")),

@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ async def create_client(body: CreateClient, db: AsyncSession, ctx: Ctx):
 async def list_clients(limit: int, cursor: UUID | None, db: AsyncSession, ctx: Ctx):
     if not 1 <= limit <= 100:
         raise HTTPException(400, "limit must be 1..100")
+    total = await db.scalar(select(func.count()).select_from(Client))
     query = select(Client).order_by(Client.id).limit(limit + 1)
     if cursor:
         query = query.where(Client.id > cursor)
@@ -32,7 +33,11 @@ async def list_clients(limit: int, cursor: UUID | None, db: AsyncSession, ctx: C
         {"id": x.id, "name": x.name, "enabled": x.enabled, "created_at": x.created_at}
         for x in rows[:limit]
     ]
-    return {"data": data, "next_cursor": str(rows[limit - 1].id) if len(rows) > limit else None}
+    return {
+        "data": data,
+        "next_cursor": str(rows[limit - 1].id) if len(rows) > limit else None,
+        "total": total,
+    }
 
 
 async def add_member(client_id: UUID, body: AddMember, db: AsyncSession, ctx: Ctx):

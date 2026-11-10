@@ -42,6 +42,10 @@ class FakeSession:
         self.statements.append(statement)
         return SimpleNamespace(all=lambda: self.rows)
 
+    async def scalar(self, statement):
+        self.statements.append(statement)
+        return 3
+
 
 @pytest.mark.asyncio
 async def test_run_history_defaults_to_newest_started_at_and_uses_stable_cursor():
@@ -57,11 +61,14 @@ async def test_run_history_defaults_to_newest_started_at_and_uses_stable_cursor(
     )
 
     listing_sql = str(db.statements[-1].compile(compile_kwargs={"literal_binds": True}))
-    cursor_sql = str(db.statements[0].compile(compile_kwargs={"literal_binds": True}))
+    count_sql = str(db.statements[0].compile(compile_kwargs={"literal_binds": True}))
+    cursor_sql = str(db.statements[1].compile(compile_kwargs={"literal_binds": True}))
     assert "ORDER BY app.runs.started_at DESC, app.runs.id DESC" in listing_sql
     assert "app.runs.started_at <" in listing_sql
     assert "app.runs.started_at =" in listing_sql
     assert "app.runs.id <" in listing_sql
     assert f"app.runs.client_id = '{client_id.hex}'" in cursor_sql
+    assert f"app.runs.client_id = '{client_id.hex}'" in count_sql
     assert result["data"][0]["id"] == older.id
     assert result["next_cursor"] == str(older.id)
+    assert result["total"] == 3

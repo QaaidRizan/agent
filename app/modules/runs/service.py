@@ -73,6 +73,7 @@ async def list_rows(
         query = query.where(Run.started_at >= from_)
     if to:
         query = query.where(Run.started_at <= to)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
     if cursor:
         cursor_result = await db.execute(
             select(Run.started_at, Run.id).where(Run.id == cursor, Run.client_id == cid)
@@ -92,6 +93,7 @@ async def list_rows(
     return {
         "data": [serialize(x, ctx.platform_admin) for x in rows[:limit]],
         "next_cursor": str(rows[limit - 1].id) if len(rows) > limit else None,
+        "total": total,
     }
 
 

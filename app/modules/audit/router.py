@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_role
-from app.api.schemas import Page
+from app.api.schemas import DEFAULT_PAGE_SIZE, Page
 from app.core.security import Ctx
 from app.db.session import get_db
 from app.modules.audit import service
@@ -19,7 +19,7 @@ BigId = Annotated[int, Path(ge=1, le=9223372036854775807)]
 @router.get("", response_model=Page[AuditEventResponse])
 async def list_audit_events(
     scope: AuditScope = "tenant",
-    limit: int = Query(25, ge=1, le=100),
+    limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=100),
     cursor: int | None = Query(None, ge=1, le=9223372036854775807),
     request_id: UUID | None = None,
     actor_user_id: UUID | None = None,

@@ -48,7 +48,7 @@ Connections call HTTPS ERP endpoints. Client tools can use `GET`, `POST`, `PUT`,
 Run checks with `.venv/Scripts/python.exe -m pytest -q` and `.venv/Scripts/python.exe -m ruff check app tests` on Windows.
 
 Business endpoints use explicit response models in each module's `schemas.py`.
-List endpoints share the `{data, next_cursor}` envelope. Private agent prompts and
+List endpoints share the `{data, next_cursor, total}` envelope and default to 10 records per request (clients may request 1–100 with `limit`). `total` counts the selected tenant and filters before the cursor. Private agent prompts and
 run prompt snapshots are omitted for non-platform-admin callers. Supabase Auth
 sign-up, sign-in, and refresh responses retain the provider's JSON payload.
 

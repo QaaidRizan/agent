@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_platform_admin
-from app.api.schemas import Page
+from app.api.schemas import DEFAULT_PAGE_SIZE, Page
 from app.core.security import Ctx
 from app.db.session import get_db
 from app.modules.clients import service
@@ -26,7 +26,7 @@ async def create_client(
 
 @router.get("", response_model=Page[ClientResponse], response_model_exclude_unset=True)
 async def list_clients(
-    limit: int = 25,
+    limit: int = DEFAULT_PAGE_SIZE,
     cursor: UUID | None = None,
     db: AsyncSession = Depends(get_db),
     ctx: Ctx = Depends(require_platform_admin),

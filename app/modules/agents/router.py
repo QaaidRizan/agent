@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_role
-from app.api.schemas import Page
+from app.api.schemas import DEFAULT_PAGE_SIZE, Page
 from app.core.model_catalog import Provider
 from app.core.security import Ctx
 from app.db.session import get_db
@@ -58,7 +58,7 @@ async def set_model_selection(
 
 @router.get("", response_model=Page[AgentResponse], response_model_exclude_unset=True)
 async def list_agents(
-    limit: int = 25,
+    limit: int = DEFAULT_PAGE_SIZE,
     cursor: UUID | None = None,
     db: AsyncSession = Depends(get_db),
     ctx: Ctx = Depends(require_role("viewer")),

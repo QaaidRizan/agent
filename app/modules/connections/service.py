@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,9 +70,13 @@ async def owned(db: AsyncSession, client_id: UUID, connection_id: UUID) -> Conne
 async def list_connections(limit: int, cursor: UUID | None, db: AsyncSession, ctx: Ctx):
     if not 1 <= limit <= 100:
         raise HTTPException(400, "limit must be 1..100")
+    cid = require_client(ctx)
+    total = await db.scalar(
+        select(func.count()).select_from(Connection).where(Connection.client_id == cid)
+    )
     query = (
         select(Connection)
-        .where(Connection.client_id == require_client(ctx))
+        .where(Connection.client_id == cid)
         .order_by(Connection.id)
         .limit(limit + 1)
     )
@@ -82,6 +86,7 @@ async def list_connections(limit: int, cursor: UUID | None, db: AsyncSession, ct
     return {
         "data": [serialize(x) for x in rows[:limit]],
         "next_cursor": str(rows[limit - 1].id) if len(rows) > limit else None,
+        "total": total,
     }
 
 

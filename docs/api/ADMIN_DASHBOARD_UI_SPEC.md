@@ -301,7 +301,7 @@ All paths below have prefix `/api/v1`, except `/health`. “Read” means viewer
 | `GET /runs` | Client run history | Read; paginated; `agent_id`, `status`, `from`, `to` |
 | `GET /runs/{id}` | Result and all recorded steps | Read; 200 run with `steps` |
 
-Every collection supports `limit` (1–100, default 25) and `cursor`. Responses are `{ "data": [...], "next_cursor": "..." }`, with `null` when finished. Treat cursors as opaque; reset them when filters or client change. There are no server-side search/sort parameters for clients, connections, tools, or agents. Label local search as searching loaded records unless all pages have been fetched.
+Every collection supports `limit` (1–100, default 10) and `cursor`. Responses include `data`, `next_cursor`, and `total` for the selected tenant and filters; `next_cursor` is `null` when finished. Treat cursors as opaque; reset them when filters, client, or page size change. There are no server-side search/sort parameters for clients, connections, tools, or agents. Label local search as searching loaded records unless all pages have been fetched.
 
 ## 7. Request examples
 

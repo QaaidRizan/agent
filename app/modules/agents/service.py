@@ -104,6 +104,7 @@ async def list_agents(limit: int, cursor: UUID | None, db: AsyncSession, ctx: Ct
     if not 1 <= limit <= 100:
         raise HTTPException(400, "limit must be 1..100")
     cid = require_client(ctx)
+    total = await db.scalar(select(func.count()).select_from(Agent).where(Agent.client_id == cid))
     query = select(Agent).where(Agent.client_id == cid).order_by(Agent.id).limit(limit + 1)
     if cursor:
         query = query.where(Agent.id > cursor)
@@ -119,6 +120,7 @@ async def list_agents(limit: int, cursor: UUID | None, db: AsyncSession, ctx: Ct
             for x in rows[:limit]
         ],
         "next_cursor": str(rows[limit - 1].id) if len(rows) > limit else None,
+        "total": total,
     }
 
 
