@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from app.core.model_catalog import Provider, selected_model
+from app.integrations.llm_diagnostics import rejection_diagnostic
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,20 @@ class ProviderError(RuntimeError):
         self.code = code
         self.message = message
         super().__init__(message)
+
+
+def _http_failure(status: int) -> ProviderError:
+    if status == 429:
+        return ProviderError("provider_rate_limited", "Provider quota or rate limit reached")
+    if status in {401, 403}:
+        return ProviderError(
+            "provider_auth_failed", "Provider rejected the API key or model access"
+        )
+    if status == 404:
+        return ProviderError(
+            "model_unavailable", "The selected model is unavailable for this API key"
+        )
+    return ProviderError("provider_request_failed", "The provider rejected the model request")
 
 
 def _arguments(value: object) -> dict:
@@ -348,28 +363,12 @@ async def generate(
             timeout=60.0, trust_env=False, follow_redirects=False
         ) as client:
             response = await client.post(url, headers=headers, json=body)
-        if response.status_code == 429:
+        if not response.is_success:
+            failure = _http_failure(response.status_code)
             if on_response:
-                await on_response(429, {"error": "provider_rate_limited"})
-            raise ProviderError("provider_rate_limited", "Provider quota or rate limit reached")
-        if response.status_code in {401, 403}:
-            if on_response:
-                await on_response(response.status_code, {"error": "provider_auth_failed"})
-            raise ProviderError(
-                "provider_auth_failed", "Provider rejected the API key or model access"
-            )
-        if response.status_code == 404:
-            if on_response:
-                await on_response(404, {"error": "model_unavailable"})
-            raise ProviderError(
-                "model_unavailable", "The selected model is unavailable for this API key"
-            )
-        if response.status_code < 200 or response.status_code >= 300:
-            if on_response:
-                await on_response(response.status_code, {"error": "provider_request_failed"})
-            raise ProviderError(
-                "provider_request_failed", "The provider rejected the model request"
-            )
+                diagnostic = rejection_diagnostic(response, failure.code)
+                await on_response(response.status_code, diagnostic)
+            raise failure
         try:
             normalized = normalize(response.json())
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):

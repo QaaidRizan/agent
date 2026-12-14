@@ -100,7 +100,15 @@ def create_app() -> FastAPI:
     if settings.auth_enabled:
         app.include_router(auth_router, prefix="/api/v1")
 
+    optional_routers = []
+    if settings.agent_chat_enabled:
+        # Keep disabled deployments compatible with the pre-chat schema.
+        from app.modules.agent_chat.router import router as chat_router
+
+        optional_routers.append(chat_router)
+
     for router in (
+        *optional_routers,
         clients_router,
         connections_router,
         tools_router,

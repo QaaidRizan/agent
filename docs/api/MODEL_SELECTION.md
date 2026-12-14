@@ -135,6 +135,31 @@ viewer access. The result includes `id`, `client_id`, `agent_id`, `provider`,
 tenant's agent returns 404. Updating the choice preserves its selection ID.
 Agent responses also include `provider` and `model_selection_id`.
 
+## Check a saved agent before a run
+
+`GET /api/v1/agents/{agent_id}/run-preflight` requires the same builder permission
+and tenant selection as starting a run. Save edits before checking. It returns
+HTTP 200 with `{"ready": true, "issues": []}` or, for example:
+
+```json
+{
+  "ready": false,
+  "issues": [
+    {"code": "model_not_selected", "message": "Select a provider and model for this agent."}
+  ]
+}
+```
+
+The check covers agent enablement, the saved provider/model pair, server key
+presence, unique enabled tool names, tool schema/request mappings, and active
+tenant connections. Disabled tools are ignored, just as in the run loop.
+A missing or foreign agent returns 404; viewers get 403.
+
+It does not create a run, contact a provider or ERP, or check credentials
+against a remote service. Normal HTTP request auditing still applies. Readiness
+does not guarantee model acceptance, valid tool calls, quotas, or service
+availability. For failures during a run, inspect its audit events.
+
 ## Runs
 
 ```http
@@ -178,6 +203,27 @@ missing selection returns 409 `model_not_selected`. Provider failures after a ru
 starts return the normal run response (HTTP 201) with `status: "failed"` and a
 safe `error`, such as `provider_rate_limited` or `model_unavailable`. The server
 does not silently fall back to a different provider or paid model.
+
+For newly recorded non-2xx model responses, inspect the matching `llm_response`
+event in `GET /api/v1/runs/{run_id}/audit`. Its HTTP status and loop number are
+on the event. The existing `response_payload.error` remains unchanged; two
+additional fields describe the provider rejection. For example:
+
+```json
+{
+  "error": "provider_request_failed",
+  "diagnostic_code": "tool_call_invalid",
+  "diagnostic_hint": "The model generated an invalid tool call. Check tool names and argument schemas."
+}
+```
+
+The category and hint come from fixed server-side values, never raw upstream
+messages, failed generations or attempted arguments. Categories distinguish
+tool definitions, generated calls, argument and tool-result errors, unsupported
+options, request parameters, context limits, account access, quota, rate limits
+and availability. `request_rejected` means no specific reason could be established.
+Older responses may have only `error`; do not infer the cause from HTTP 400 alone.
+No request is replayed and no migration is required.
 
 ## Persistence and compatibility
 

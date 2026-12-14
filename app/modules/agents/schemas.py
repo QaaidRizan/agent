@@ -8,6 +8,14 @@ from app.api.schemas import StrictRequest
 from app.core.model_catalog import DEFAULT_MODEL, ModelId, Provider
 
 
+class ManualRunTrigger(StrictRequest):
+    """Canvas metadata only. Saving this trigger never calls or assigns a tool."""
+
+    connected: bool = Field(strict=True)
+    x: float = Field(strict=True, ge=0, le=1100, allow_inf_nan=False)
+    y: float = Field(strict=True, ge=0, le=950, allow_inf_nan=False)
+
+
 class CreateAgent(StrictRequest):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
@@ -18,6 +26,7 @@ class CreateAgent(StrictRequest):
     max_steps: int = Field(default=8, ge=1, le=15)
     timeout_seconds: int = Field(default=60, ge=5, le=300)
     tool_ids: list[UUID] = Field(default_factory=list)
+    manual_run_trigger: ManualRunTrigger | None = None
 
 
 class UpdateAgent(StrictRequest):
@@ -31,10 +40,13 @@ class UpdateAgent(StrictRequest):
     timeout_seconds: int | None = Field(default=None, ge=5, le=300)
     tool_ids: list[UUID] | None = None
     enabled: bool | None = None
+    manual_run_trigger: ManualRunTrigger | None = None
 
     @model_validator(mode="after")
-    def no_nulls(self):
-        if any(getattr(self, key) is None for key in self.model_fields_set):
+    def reject_unexpected_nulls(self):
+        # Omitting trigger metadata keeps the existing canvas; explicit null removes it.
+        required_if_set = self.model_fields_set - {"manual_run_trigger"}
+        if any(getattr(self, key) is None for key in required_if_set):
             raise ValueError("Agent fields cannot be null")
         return self
 
@@ -58,8 +70,19 @@ class AgentResponse(BaseModel):
     timeout_seconds: int
     enabled: bool
     tools: list[AgentToolResponse]
+    manual_run_trigger: ManualRunTrigger | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class RunPreflightIssue(BaseModel):
+    code: str
+    message: str
+
+
+class RunPreflightResponse(BaseModel):
+    ready: bool
+    issues: list[RunPreflightIssue]
 
 
 class ModelSelectionRequest(StrictRequest):

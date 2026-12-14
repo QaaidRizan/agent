@@ -3,16 +3,26 @@
 from uuid import UUID
 
 from fastapi import HTTPException
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import api_error, conflict, not_found
+from app.core.model_catalog import Provider, selected_model
 from app.core.security import Ctx, require_client
 from app.modules.agents import model_selection
 from app.modules.agents.models import Agent, AgentTool
-from app.modules.agents.schemas import CreateAgent, UpdateAgent
+from app.modules.agents.schemas import (
+    CreateAgent,
+    RunPreflightIssue,
+    RunPreflightResponse,
+    UpdateAgent,
+)
+from app.modules.connections.models import Connection
 from app.modules.runs.models import Run
+from app.modules.tools.http_executor import validate_tool_config
 from app.modules.tools.models import Tool
 
 
@@ -68,6 +78,7 @@ def serialize(row: Agent, tools: list[Tool], platform_admin: bool, selection=Non
         "max_steps": row.max_steps,
         "timeout_seconds": row.timeout_seconds,
         "enabled": row.enabled,
+        "manual_run_trigger": row.manual_run_trigger,
         "tools": [{"id": x.id, "name": x.name, "scope": x.scope} for x in tools],
         "created_at": row.created_at,
         "updated_at": row.updated_at,
@@ -139,6 +150,9 @@ async def create_agent(body: CreateAgent, db: AsyncSession, ctx: Ctx):
         internal_prompt=body.internal_prompt or "",
         max_steps=body.max_steps,
         timeout_seconds=body.timeout_seconds,
+        manual_run_trigger=(
+            body.manual_run_trigger.model_dump() if body.manual_run_trigger else None
+        ),
     )
     db.add(row)
     try:
@@ -205,6 +219,74 @@ async def update_agent(agent_id: UUID, body: UpdateAgent, db: AsyncSession, ctx:
         raise
     await db.refresh(row)
     return serialize(row, tools, ctx.platform_admin, selection)
+
+
+def _valid_tool_definition(tool: Tool) -> bool:
+    """Check saved declarations locally. Never echo validator errors or schema values."""
+    schema = tool.input_schema
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        return False
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return False
+    try:
+        if tool.scope == "internal":
+            # Internal tools accept nested invoice objects, unlike the ERP tool editor.
+            if not tool.handler_key:
+                return False
+            Draft202012Validator.check_schema(schema)
+        else:
+            validate_tool_config(schema, tool.url_template or "", tool.response_fields)
+        return all(key in properties for key in schema.get("required", []))
+    except (ValueError, TypeError, AttributeError, SchemaError):
+        return False
+
+
+async def run_preflight(agent_id: UUID, db: AsyncSession, ctx: Ctx) -> RunPreflightResponse:
+    """Inspect saved configuration without starting a run or contacting external services."""
+    cid = require_client(ctx)
+    agent = await owned(db, cid, agent_id)
+    issues: list[RunPreflightIssue] = []
+
+    def report(code: str, message: str) -> None:
+        issues.append(RunPreflightIssue(code=code, message=message))
+
+    if not agent.enabled:
+        report("agent_disabled", "Enable the agent before running it.")
+
+    selection = await model_selection.find_selection(db, cid, agent_id)
+    if selection is None:
+        report("model_not_selected", "Select a provider and model for this agent.")
+    else:
+        try:
+            choice = selected_model(selection.model, Provider(selection.provider))
+        except ValueError:
+            report("model_selection_invalid", "Choose a supported model for the selected provider.")
+        else:
+            if not model_selection.provider_key(choice.provider):
+                report("provider_not_configured", "Set the selected provider's server API key.")
+
+    # Match the run loop: disabled tools are never offered to the model. No tools is valid.
+    tools = [tool for tool in await agent_tools(db, cid, agent_id) if tool.enabled]
+    if len({tool.name for tool in tools}) != len(tools):
+        report("duplicate_tool_names", "Give each enabled tool a distinct name.")
+    if not all(_valid_tool_definition(tool) for tool in tools):
+        report("tool_config_invalid", "Check enabled tools' input schemas and request mappings.")
+
+    connection_ids = {tool.connection_id for tool in tools if tool.scope == "client"}
+    if connection_ids:
+        # Project only IDs: a preflight must not fetch or decrypt ERP credentials.
+        available = await db.scalars(
+            select(Connection.id).where(
+                Connection.client_id == cid,
+                Connection.id.in_(connection_ids),
+                Connection.enabled.is_(True),
+            )
+        )
+        if set(available.all()) != connection_ids:
+            report("connection_unavailable", "An enabled tool needs an active ERP connection.")
+
+    return RunPreflightResponse(ready=not issues, issues=issues)
 
 
 async def get_model_selection(agent_id: UUID, db: AsyncSession, ctx: Ctx):

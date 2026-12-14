@@ -483,3 +483,91 @@ async def test_tool_duration_excludes_slow_audit_persistence(monkeypatch):
     assert run.status == "succeeded"
     tool_step = next(row for row in db.rows if isinstance(row, RunStep) and row.type == "tool")
     assert tool_step.duration_ms < 50
+
+
+async def test_groq_rejection_after_lookup_reaches_saved_run_audit(monkeypatch, caplog):
+    from datetime import UTC, datetime
+
+    from app.core.security import Ctx
+    from app.modules.runs.schemas import AgentRunAuditPage
+    from app.modules.runs.service import get_run_audit
+
+    config = ModelConfig(Provider.GROQ, ModelId.GROQ_GPT_OSS_20B, "synthetic-key")
+    agent = SimpleNamespace(
+        id=uuid4(), internal_prompt="", external_prompt="", timeout_seconds=5, max_steps=4
+    )
+    lookup = SimpleNamespace(
+        id=uuid4(),
+        name="get_order",
+        enabled=True,
+        description="Lookup",
+        scope="client",
+        handler_key=None,
+        connection_id=None,
+        method="GET",
+        url_template="/orders/{id}",
+        input_schema={"type": "object"},
+    )
+    execute = AsyncMock(return_value={"status": "pending"})
+    monkeypatch.setattr(runtime, "execute_tool", execute)
+    monkeypatch.setattr(runtime, "export_run_trace", AsyncMock())
+    client_id, user_id, db = uuid4(), uuid4(), FakeSession()
+    requests = []
+
+    def handler(request):
+        messages = json.loads(request.content)["messages"]
+        requests.append(messages)
+        if len(requests) == 1:
+            call = {
+                "id": "call-1",
+                "type": "function",
+                "function": {"name": lookup.name, "arguments": '{"id":"example"}'},
+            }
+            reply = {"role": "assistant", "tool_calls": [call]}
+            return httpx.Response(
+                200, json={"choices": [{"message": reply, "finish_reason": "tool_calls"}]}
+            )
+        assert messages[-1]["tool_call_id"] == "call-1"
+        assert json.loads(messages[-1]["content"]) == {"status": "pending"}
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "code": "tool_use_failed",
+                    "message": "Failed to call a function: private-test-marker",
+                    "failed_generation": "private-test-marker",
+                }
+            },
+        )
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    run = await runtime.run_agent(
+        db, agent, [lookup], client_id, user_id, "Check order", None, config
+    )
+    assert run.status == "failed" and run.error.startswith("provider_request_failed:")
+    assert len(requests) == 2
+    execute.assert_awaited_once_with(lookup, {"id": "example"}, None)
+
+    # Give the in-memory rows database defaults before exercising the real audit serializer.
+    rows = [row for row in db.rows if isinstance(row, AgentRunAudit)]
+    for row in rows:
+        row.id = row.seq
+        row.created_at = datetime.now(UTC)
+    db.scalar = AsyncMock(return_value=run)
+    db.scalars = AsyncMock(return_value=SimpleNamespace(all=lambda: rows))
+    ctx = Ctx(user_id, client_id, "admin", False, ())
+    audit = AgentRunAuditPage.model_validate(await get_run_audit(run.id, db, ctx))
+    success, rejection = [e for e in audit.data if e.event_type == "llm_response"]
+    assert success.status_code == 200 and "diagnostic_code" not in success.response_payload
+    assert rejection.status_code == 400 and rejection.loop_no == 2
+    assert rejection.run_id == run.id and rejection.client_id == client_id
+    assert rejection.response_payload["error"] == "provider_request_failed"
+    assert rejection.response_payload["diagnostic_code"] == "tool_call_invalid"
+    assert "tool names" in rejection.response_payload["diagnostic_hint"]
+    assert "private-test-marker" not in audit.model_dump_json() + run.error + caplog.text
+    assert config.api_key not in audit.model_dump_json() + run.error + caplog.text
