@@ -8,6 +8,8 @@ from sqlalchemy.engine import make_url
 
 class Settings(BaseSettings):
     auth_enabled: bool = True
+    agent_chat_enabled: bool = False
+    agent_chat_sandbox_writes: bool = False
     development_user_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     database_url: str = Field(repr=False)
     direct_url: str | None = Field(default=None, repr=False)
@@ -24,6 +26,10 @@ class Settings(BaseSettings):
     deepseek_api_key: SecretStr | None = Field(default=None, repr=False)
     groq_api_key: SecretStr | None = Field(default=None, repr=False)
     audit_write_timeout_seconds: int = Field(default=15, ge=1, le=60)
+    langfuse_public_key: SecretStr | None = Field(default=None, repr=False)
+    langfuse_secret_key: SecretStr | None = Field(default=None, repr=False)
+    langfuse_base_url: str | None = None
+    langfuse_environment: str = "development"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

@@ -18,6 +18,7 @@ from app.modules.agents.schemas import (
     ModelSelectionRequest,
     ModelSelectionResponse,
     ProviderList,
+    RunPreflightResponse,
     UpdateAgent,
 )
 
@@ -37,6 +38,18 @@ async def get_model_catalog(
 @catalog_router.get("/model-providers", response_model=ProviderList)
 async def get_model_providers(ctx: Ctx = Depends(require_role("viewer"))):
     return model_selection.list_providers(ctx)
+
+
+@router.get("/{agent_id}/run-preflight", response_model=RunPreflightResponse)
+async def get_run_preflight(
+    agent_id: UUID,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    ctx: Ctx = Depends(require_role("builder")),
+):
+    """Check saved configuration only; this does not run the model or any tools."""
+    response.headers["Cache-Control"] = "no-store"
+    return await service.run_preflight(agent_id, db, ctx)
 
 
 @router.get("/{agent_id}/model-selection", response_model=ModelSelectionResponse)

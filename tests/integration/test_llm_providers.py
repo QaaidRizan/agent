@@ -336,3 +336,97 @@ async def test_invalid_provider_response_is_safe(monkeypatch, payload):
     mock_http(monkeypatch, lambda request: httpx.Response(200, json=payload))
     with pytest.raises(llm.ProviderError):
         await llm.generate(llm.ModelConfig(Provider.GEMINI, DEFAULT_MODEL, "secret"), "", [], [])
+
+
+@pytest.mark.parametrize(
+    "status,error,expected",
+    [
+        (400, {"code": "tool_use_failed"}, "tool_call_invalid"),
+        (400, {"message": "Invalid tool call generated"}, "tool_call_invalid"),
+        (
+            400,
+            {"message": "parameters for tool private-test-value did not match schema"},
+            "tool_arguments_invalid",
+        ),
+        (400, {"message": "property 'private-test-value' is unsupported"}, "unsupported_feature"),
+        (
+            400,
+            {
+                "message": "Invalid tool call generated",
+                "failed_generation": {
+                    "reason": "Tool call arguments are not valid JSON",
+                    "attempted_arguments": "private-test-value",
+                },
+            },
+            "tool_arguments_invalid",
+        ),
+        (400, {"message": "Missing tool_call_id: private-test-value"}, "tool_result_invalid"),
+        (400, {"param": "tools[1].function.parameters"}, "tool_schema_invalid"),
+        (400, {"code": "invalid_function_parameters"}, "tool_schema_invalid"),
+        (400, {"code": "unsupported_parameter", "param": "tools"}, "unsupported_feature"),
+        (400, {"param": "private-test-value"}, "invalid_parameter"),
+        (400, {"code": "context_length_exceeded"}, "context_limit"),
+        (400, {"code": "private-test-value"}, "request_rejected"),
+        (
+            400,
+            {"type": "invalid_request_error", "message": "private-test-value"},
+            "request_rejected",
+        ),
+        (400, {"code": [], "message": {}, "failed_generation": False}, "request_rejected"),
+        (401, {}, "provider_access"),
+        (404, {}, "model_unavailable"),
+        (422, {"status": "INVALID_ARGUMENT"}, "invalid_parameter"),
+        (429, {"type": "insufficient_quota"}, "quota_exceeded"),
+        (429, {}, "rate_limited"),
+        (503, {}, "provider_unavailable"),
+    ],
+)
+async def test_provider_audit_classifies_without_echoing_response(
+    monkeypatch, status, error, expected
+):
+    error["provider_extra"] = "private-test-value"
+    mock_http(monkeypatch, lambda request: httpx.Response(status, json={"error": error}))
+    events = []
+
+    async def record(code, payload):
+        events.append((code, payload))
+
+    config = llm.ModelConfig(Provider.GROQ, ModelId.GROQ_GPT_OSS_20B, "mock-key")
+    with pytest.raises(llm.ProviderError) as exc:
+        await llm.generate(config, "private-test-value", [], [TOOL], on_response=record)
+    assert len(events) == 1
+    http_status, payload = events[0]
+    assert http_status == status
+    assert set(payload) == {"error", "diagnostic_code", "diagnostic_hint"}
+    assert payload["error"] == exc.value.code
+    assert payload["diagnostic_code"] == expected
+    assert payload["diagnostic_hint"]
+    assert "private-test-value" not in json.dumps(events) + str(exc.value)
+    assert config.api_key not in json.dumps(events) + str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<html>private-test-value</html>",
+        b'{"error":"private-test-value"}',
+        b'{"error":{"message":"invalid tool call generated"}}' + b" " * 65536,
+        b"[" * 3000 + b"]" * 3000,
+        b"\xff",
+    ],
+    ids=["html", "string", "too-large", "too-deep", "invalid-encoding"],
+)
+async def test_unreadable_rejection_retains_safe_status(monkeypatch, body):
+    mock_http(monkeypatch, lambda request: httpx.Response(400, content=body))
+    events = []
+
+    async def record(status, payload):
+        events.append((status, payload))
+
+    config = llm.ModelConfig(Provider.GROQ, ModelId.GROQ_GPT_OSS_20B, "mock-key")
+    with pytest.raises(llm.ProviderError) as exc:
+        await llm.generate(config, "", [], [], on_response=record)
+    assert exc.value.code == "provider_request_failed"
+    assert events[0][0] == 400
+    assert events[0][1]["diagnostic_code"] == "request_rejected"
+    assert "private-test-value" not in json.dumps(events)

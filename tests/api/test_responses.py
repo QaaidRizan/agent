@@ -47,6 +47,7 @@ def test_safe_resource_responses(resource, platform_admin):
         model_selection_id=None,
         internal_prompt="private prompt",
         external_prompt="client prompt",
+        manual_run_trigger=None,
         max_steps=8,
         timeout_seconds=60,
         agent_id=uuid4(),
@@ -84,6 +85,7 @@ def test_safe_resource_responses(resource, platform_admin):
         assert data["has_secret"] is True
     if resource == "agents":
         assert ("internal_prompt" in data) == platform_admin
+        assert data["manual_run_trigger"] is None
     if resource == "runs":
         assert ("system_prompt_snapshot" in data) == platform_admin
         assert data["steps"] == []

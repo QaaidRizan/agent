@@ -15,6 +15,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,6 +45,9 @@ class Agent(Base):
     model: Mapped[str] = mapped_column(Text, nullable=False)
     internal_prompt: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     external_prompt: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    manual_run_trigger: Mapped[dict[str, bool | float] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     max_steps: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("8"))
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("60"))
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))

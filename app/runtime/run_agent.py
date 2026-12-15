@@ -2,17 +2,20 @@ import asyncio
 import json
 import logging
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
+from app.integrations import langfuse
 from app.integrations.llm import ModelConfig, ProviderError, generate
 from app.modules.agents.formater import format_response
 from app.modules.agents.models import Agent
 from app.modules.connections.service import find_owned
 from app.modules.runs import service as run_service
-from app.modules.runs.models import Run
+from app.modules.runs.models import Run, RunStep
 from app.modules.tools.http_executor import execute_tool
 from app.modules.tools.models import Tool
 from app.runtime.assemble_prompt import assemble_prompt
@@ -28,6 +31,74 @@ def log_run_timing(run_id: UUID | str, phase: str, duration_ms: int) -> None:
         phase,
         duration_ms,
     )
+
+
+async def export_run_trace(db: AsyncSession, row: Run, agent_id: UUID, user_id: UUID) -> None:
+    """Export safe run summaries after persistence, without affecting the run result."""
+    settings = get_settings()
+    if not langfuse.configured(settings):
+        return
+    try:
+        query = select(RunStep).where(RunStep.run_id == row.id).order_by(RunStep.seq)
+        steps = list((await db.scalars(query)).all())
+        trace_steps = []
+        for step in steps:
+            step_input = step.input or {}
+            step_output = step.output or {}
+            duration = max(step.duration_ms or 0, 0)
+            if step.type == "llm":
+                input_summary = {
+                    "message_count": step_input.get("messageCount", 0),
+                    "available_tools": step_input.get("toolNames", []),
+                }
+                output_summary = {
+                    "stop_reason": step_output.get("stopReason"),
+                    "called_tools": [
+                        call.get("name")
+                        for call in step_output.get("toolCalls", [])
+                        if isinstance(call, dict)
+                    ],
+                    "response_characters": len(step_output.get("text") or ""),
+                }
+            else:
+                input_summary = {"argument_count": len(step_input)}
+                output_summary = {
+                    "result_fields": len(step_output),
+                    "truncated": step.output_truncated,
+                    "error": bool(step.error),
+                }
+            trace_steps.append(
+                langfuse.TraceStep(
+                    seq=step.seq,
+                    kind=step.type,
+                    started_at=step.created_at - timedelta(milliseconds=duration),
+                    duration_ms=duration,
+                    input_summary=input_summary,
+                    output_summary=output_summary,
+                    tool_name=step.tool_name,
+                    input_tokens=step.input_tokens,
+                    output_tokens=step.output_tokens,
+                    error=bool(step.error),
+                )
+            )
+        payload = langfuse.build_payload(
+            run_id=row.id,
+            agent_id=agent_id,
+            client_id=row.client_id,
+            user_id=user_id,
+            provider=row.provider or "unknown",
+            model=row.model,
+            status=row.status,
+            started_at=row.started_at,
+            finished_at=row.finished_at or datetime.now(UTC),
+            case_characters=len(row.input),
+            response_characters=len(row.output or ""),
+            steps=trace_steps,
+            environment=settings.langfuse_environment,
+        )
+        await langfuse.export(payload, settings)
+    except Exception as exc:
+        logger.warning("Langfuse trace assembly failed type=%s", type(exc).__name__)
 
 
 async def run_agent(
@@ -350,4 +421,5 @@ async def run_agent(
     )
     result = await run_service.finish_run(db, row)
     log_run_timing(run_id, "finish_run_persist", int((time.monotonic() - phase_started) * 1000))
+    await export_run_trace(db, result, agent_id, user_id)
     return result

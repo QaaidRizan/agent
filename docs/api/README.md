@@ -47,6 +47,23 @@ Connections call HTTPS ERP endpoints. Client tools can use `GET`, `POST`, `PUT`,
 
 Run checks with `.venv/Scripts/python.exe -m pytest -q` and `.venv/Scripts/python.exe -m ruff check app tests` on Windows.
 
+## Optional Langfuse run tracing
+
+Set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_BASE_URL` in `.env`
+to export one trace per completed agent run. For Langfuse JP Cloud, use
+`LANGFUSE_BASE_URL=https://jp.cloud.langfuse.com`. Set `LANGFUSE_ENVIRONMENT` to
+`development`, `staging`, or `production` so test traces do not mix with production.
+Tracing stays off unless all three connection settings are present. The backend
+uses its existing `httpx` dependency to send OTLP/HTTP to Langfuse; it adds no
+Python package and does not change agent execution when export fails.
+
+Each trace contains an agent root, a generation for every model call, and a tool
+observation for every recorded tool call. It includes model, token counts,
+timings, run status, tenant/agent/run IDs, and structural input/output summaries.
+It excludes prompt text, case text, tool arguments, ERP results, credentials,
+and provider request/response bodies. Use the tenant-owned run and agent-audit
+endpoints when the full redacted execution detail is needed locally.
+
 Business endpoints use explicit response models in each module's `schemas.py`.
 List endpoints share the `{data, next_cursor, total}` envelope and default to 10 records per request (clients may request 1–100 with `limit`). `total` counts the selected tenant and filters before the cursor. Private agent prompts and
 run prompt snapshots are omitted for non-platform-admin callers. Supabase Auth
