@@ -71,6 +71,7 @@ def fixture(monkeypatch):
     settings = NS(
         agent_chat_enabled=True,
         agent_chat_sandbox_writes=True,
+        agent_chat_sandbox_date_patch=False,
         auth_enabled=False,
         development_user_id=actor,
         allow_insecure_local_connections=True,
@@ -127,6 +128,8 @@ def fixture(monkeypatch):
         keys = (
             ["purchase_order_id"]
             if method == "GET"
+            else ["purchase_order_id", "order_date"]
+            if method == "PATCH"
             else [
                 "purchase_order_id",
                 "order_date",
@@ -167,9 +170,9 @@ def fixture(monkeypatch):
     sent = []
 
     async def erp(tool, args, connection):
-        assert connection.id == po.CONNECTION and tool.id in {po.READ, po.WRITE}
+        assert connection.id == po.CONNECTION and tool.id in {po.READ, po.WRITE, po.DATE_WRITE}
         assert args["purchase_order_id"] == ORDER
-        if tool.method == "PUT":
+        if tool.method in {"PUT", "PATCH"}:
             sent.append(copy.deepcopy(args))
             order["orderDate"] = args["order_date"]
             order["updatedAt"] = "v2"
@@ -190,6 +193,41 @@ def fixture(monkeypatch):
         return await runner.execute_chat_turn(db, ctx, agent.id, content, history or [], approved)
 
     return NS(**locals())
+
+
+@pytest.mark.parametrize("mode", ["approve", "mismatch", "malformed_schema", "stale"])
+async def test_date_patch_uses_exact_scope_and_review(fixture, mode):
+    f = fixture
+    f.settings.agent_chat_sandbox_writes = False
+    f.settings.agent_chat_sandbox_date_patch = True
+    patch = f.make_tool(po.DATE_WRITE, "patch_purchase_order_date", "PATCH", "write")
+    f.tools.append(patch)
+    f.db.execute.return_value = NS(all=lambda: [(f.agent, t, f.conn) for t in f.tools])
+    if mode != "mismatch":
+        f.order["orderDate"] = INTENT["current"]
+    if mode == "malformed_schema":
+        patch.input_schema["required"].remove("order_date")
+    reply = await f.turn()
+    assert f.sent == []
+    offered = [d["name"] for d in f.fake_model.await_args.args[3]]
+    assert patch.name not in offered
+    if mode == "malformed_schema":
+        assert po.PREVIEW not in offered and "proposal" not in reply
+    elif mode == "mismatch":
+        assert "2026-10-01" in reply["content"] and "proposal" not in reply
+    else:
+        proposal = _validated_proposal(reply["proposal"])
+        if mode == "stale":
+            f.order["updatedAt"] = "different"
+        result = await f.turn(approved=proposal)
+        if mode == "approve":
+            assert result["content"].startswith("Verified")
+            assert f.sent == [{"purchase_order_id": ORDER, "order_date": INTENT["target"]}]
+            assert [c.args[0].method for c in f.fake_erp.await_args_list] == [
+                "GET", "GET", "PATCH", "GET",
+            ]
+        else:
+            assert not f.sent and "changed" in result["content"]
 
 
 async def test_mismatch_requires_exact_approval_and_rechecks_once(fixture):

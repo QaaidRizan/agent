@@ -62,11 +62,11 @@ def _readable(tool: Tool, client_id: UUID) -> bool:
 async def _scope(db: AsyncSession, ctx: Ctx, agent: Agent, tools: list[Tool]):
     settings = get_settings()
     if (
-        not settings.agent_chat_sandbox_writes
+        not (settings.agent_chat_sandbox_writes or settings.agent_chat_sandbox_date_patch)
         or settings.auth_enabled
         or agent.id != po.AGENT
         or ctx.client_id != po.CLIENT
-        or not {po.READ, po.WRITE}.issubset(t.id for t in tools)
+        or not any(t.id in {po.WRITE, po.DATE_WRITE} for t in tools)
     ):
         return None
     connection = await find_owned(db, require_client(ctx), po.CONNECTION)
@@ -88,14 +88,14 @@ async def _still_enabled(db: AsyncSession, ctx: Ctx, expected: po.Sandbox) -> bo
             Agent.client_id == require_client(ctx),
             Client.enabled.is_(True),
             Tool.client_id == ctx.client_id,
-            Tool.id.in_([po.READ, po.WRITE]),
+            Tool.id.in_([po.READ, po.WRITE, po.DATE_WRITE]),
             Connection.id == po.CONNECTION,
             Connection.client_id == ctx.client_id,
         )
         .execution_options(populate_existing=True)
     )
     rows = (await db.execute(query)).all()
-    if len(rows) != 2:
+    if len(rows) < 2:
         return False
     scope = po.sandbox(get_settings(), ctx, rows[0][0], [r[1] for r in rows], rows[0][2])
     return bool(scope and scope.fingerprint == expected.fingerprint)
@@ -169,7 +169,7 @@ async def _turn(trace, ctx, agent, tools, config, content, history, approved) ->
         proposal, args = po.prepare(scope, before, intent)
         if unsafe_text(proposal["description"]):
             return {"content": "The change could not be displayed safely. No update was sent."}
-        if po.exact_and_unlinked(before, intent):
+        if scope.update.method == "PUT" and po.exact_and_unlinked(before, intent):
             return await _deliver(trace, ctx, scope, before, args, intent)
         return {"content": proposal["description"], "proposal": proposal}
 
@@ -206,6 +206,25 @@ async def _turn(trace, ctx, agent, tools, config, content, history, approved) ->
         r"(?i)\s*(?:yes|no|ok(?:ay)?|approve|apply|confirm|cancel|do it)[.!?\s]*", content
     ):
         return {"content": "No change was applied. Use the approval buttons on an active proposal."}
+    preview_tool = po.PREVIEW_TOOL
+    if scope and scope.update.method == "PATCH":
+        preview_tool = {
+            **preview_tool,
+            "description": "Preview a change to a draft purchase order's order date. Never writes. "
+            "Use the exact user-supplied order UUID and dates (YYYY-MM-DD). "
+            "Supply current only if the user provided an old date.",
+            "input_schema": {
+                **preview_tool["input_schema"],
+                "properties": {
+                    **{
+                        k: v
+                        for k, v in preview_tool["input_schema"]["properties"].items()
+                        if k != "line_id"
+                    },
+                    "field": {"type": "string", "enum": ["order_date"]},
+                },
+            },
+        }
     return await converse(
         trace,
         agent,
@@ -214,7 +233,7 @@ async def _turn(trace, ctx, agent, tools, config, content, history, approved) ->
         history,
         reads,
         read,
-        po.PREVIEW_TOOL if scope and agent.max_steps >= 3 else None,
+        preview_tool if scope and agent.max_steps >= 3 else None,
         preview,
         lambda text: not unsafe_text(text),
     )

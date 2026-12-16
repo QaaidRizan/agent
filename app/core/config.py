@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     auth_enabled: bool = True
     agent_chat_enabled: bool = False
     agent_chat_sandbox_writes: bool = False
+    agent_chat_sandbox_date_patch: bool = False
     development_user_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     database_url: str = Field(repr=False)
     direct_url: str | None = Field(default=None, repr=False)

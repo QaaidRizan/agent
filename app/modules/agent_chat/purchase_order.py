@@ -26,6 +26,7 @@ CLIENT = UUID("94e2ec6e-f59d-4e72-b46e-a894db53b78a")
 AGENT = UUID("a7a8e44c-81be-47de-b64e-ac0ca198006a")
 READ = UUID("4349b23a-6188-4781-bbe0-ec26f1e9fc15")
 WRITE = UUID("312f012e-7986-45ec-af4c-4940ab4daf09")
+DATE_WRITE = UUID("a21714e4-d82c-434f-9f97-9cec8b1a57b9")
 CONNECTION = UUID("ee1dbc36-4674-4241-a2bf-a0d48791951a")
 DESTINATION = "http://127.0.0.1:8001"
 ROUTE = "/api/purchase-orders/{purchase_order_id}"
@@ -87,7 +88,7 @@ def sandbox(
 ) -> Sandbox | None:
     if not (
         settings.agent_chat_enabled
-        and settings.agent_chat_sandbox_writes
+        and (settings.agent_chat_sandbox_writes or settings.agent_chat_sandbox_date_patch)
         and not settings.auth_enabled
         and settings.allow_insecure_local_connections
         and ctx.user_id == settings.development_user_id
@@ -103,7 +104,8 @@ def sandbox(
     ):
         return None
     by_id = {tool.id: tool for tool in tools}
-    lookup, update = by_id.get(READ), by_id.get(WRITE)
+    lookup = by_id.get(READ)
+    update = by_id.get(DATE_WRITE if settings.agent_chat_sandbox_date_patch else WRITE)
     if not lookup or not update:
         return None
     parts = [
@@ -117,7 +119,8 @@ def sandbox(
         connection.auth_type,
         connection.secret_key_version,
     ]
-    for tool, method, kind in ((lookup, "GET", "read"), (update, "PUT", "write")):
+    update_method = "PATCH" if update.id == DATE_WRITE else "PUT"
+    for tool, method, kind in ((lookup, "GET", "read"), (update, update_method, "write")):
         if not (
             tool.enabled
             and tool.scope == "client"
@@ -128,6 +131,11 @@ def sandbox(
             and tool.url_template == ROUTE
             and not tool.handler_key
             and all("=" not in field for field in tool.response_fields)
+        ):
+            return None
+        if method == "PATCH" and (
+            set(tool.input_schema.get("properties", {})) != {"purchase_order_id", "order_date"}
+            or set(tool.input_schema.get("required", [])) != {"purchase_order_id", "order_date"}
         ):
             return None
         parts.extend(
@@ -303,6 +311,31 @@ def prepare(scope: Sandbox, order: dict, intent: dict) -> tuple[dict, dict]:
     """Reconstruct exactly one edit from a fresh server lookup. Never trust a model PUT."""
     validate_intent(intent)
     _check_record(order, intent["purchase_order_id"])
+    if scope.update.method == "PATCH":
+        if intent["field"] != "order_date":
+            raise CannotPreview("This test Chat can only change the order date.")
+        current = _normal("order_date", order["orderDate"])
+        if "current" in intent and _normal("order_date", intent["current"]) != current:
+            raise CannotPreview(
+                f"The order date is {current}. "
+                "Restate the change using that date. No update was sent."
+            )
+        target = _normal("order_date", intent["target"])
+        if target == current:
+            raise CannotPreview("The requested value already matches the ERP. No update is needed.")
+        args = {"purchase_order_id": order["id"], "order_date": target}
+        if not Draft202012Validator(scope.update.input_schema).is_valid(args):
+            raise CannotPreview("This order doesn't match the saved date tool's input schema.")
+        return {
+            "version": 1,
+            "intent": intent,
+            "scope": scope.fingerprint,
+            "snapshot": _digest(order),
+            "body_hash": _digest(args),
+            "description": (
+                f"Test order {order['id']}: change order date from {current} to {target}?"
+            ),
+        }, args
     body = _body(order)
     field = intent["field"]
     label = field.replace("_", " ")
@@ -347,6 +380,12 @@ def verified(before: dict, after: dict, body: dict) -> bool:
     """Confirm all represented order/line values, not just a successful HTTP code."""
     try:
         _check_record(after, body["purchase_order_id"])
+        if body.keys() == {"purchase_order_id", "order_date"}:
+            expected = {**before, "orderDate": body["order_date"]}
+            return (
+                {k: v for k, v in after.items() if k != "updatedAt"}
+                == {k: v for k, v in expected.items() if k != "updatedAt"}
+            )
         if before["organizationId"] != after["organizationId"]:
             return False
         body = copy.deepcopy(body)

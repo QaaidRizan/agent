@@ -79,7 +79,7 @@ class Trace:
     async def tool(self, tool: Tool, args: dict, connection, *, approved: bool = False):
         # Only a separate server decision may reach the write branch.
         if approved:
-            if tool.type != "write" or tool.method != "PUT" or self.sent:
+            if tool.type != "write" or tool.method not in {"PUT", "PATCH"} or self.sent:
                 raise ValueError("Invalid approved operation")
         elif tool.type != "read" or tool.method not in (None, "GET"):
             raise ValueError("Only read tools are allowed during the model loop")
