@@ -43,6 +43,12 @@ Decision (use the IDs received for this chat, not the example values):
 
 ## Sandbox commands
 
+For the designated local test agent, AGENT_CHAT_SANDBOX_DATE_PATCH=true
+selects the pinned date-only PATCH tool instead of the legacy PUT mode. Attach
+the enabled date tool and lookup tool to the agent. Both ordinary requests and
+slash commands require approval in date-only mode. An incorrect old date
+blocks the proposal and asks for the actual date. Both modes default off.
+
 Plain-language changes require review, even when the extracted values look plausible. For one explicitly authorized direct change to an unlinked draft order, the exact form is `/change <order-uuid> <field> from <current> to <new>`. A current-value mismatch creates an approval instead of applying the change. Unsupported or ambiguous edits cannot produce a direct update. The test ERP does not support conditional PUT: a read, a configuration check and a verification read reduce but cannot eliminate races with another writer. Do not use this path for production.
 
 ## Verification
