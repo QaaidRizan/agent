@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
+from sqlalchemy.sql.functions import count
 
 from app import main
 from app.api import audit, dependencies
@@ -25,6 +26,8 @@ def local_app(monkeypatch, client_id):
 
     class DB:
         async def scalar(self, statement):
+            if isinstance(statement.selected_columns[0], count):
+                return 0
             return SimpleNamespace(id=client_id, name="Tenant")
 
         async def scalars(self, statement):

@@ -231,5 +231,8 @@ async def test_write_tool_sends_only_non_path_arguments_as_json(monkeypatch, met
     assert captured == {
         "method": method,
         "url": "http://localhost:8000/orders/ORD-42",
-        "body": b'{"status":"approved","note":"Checked by user","lines":[{"product_id":"p-1","quantity":2,"unit":"BOX"}]}',
+        "body": (
+            b'{"status":"approved","note":"Checked by user",'
+            b'"lines":[{"product_id":"p-1","quantity":2,"unit":"BOX"}]}'
+        ),
     }

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.sql.functions import count
 
 from app import main
 from app.api import dependencies
@@ -27,6 +28,8 @@ def api_factory(monkeypatch):
         class Session:
             async def scalar(self, statement):
                 statements.append(statement)
+                if isinstance(statement.selected_columns[0], count):
+                    return 0
                 if client_exists:
                     return SimpleNamespace(id=client_id, name="Test tenant")
                 return None
@@ -50,8 +53,8 @@ def test_no_login_mode_returns_tenant_scoped_data_without_token(api_factory):
     client = build()
     response = client.get("/api/v1/connections", headers={"X-Client-Id": str(client_id)})
     assert response.status_code == 200
-    assert response.json() == {"data": [], "next_cursor": None}
-    assert len(statements) == 2
+    assert response.json() == {"data": [], "next_cursor": None, "total": 0}
+    assert len(statements) == 3
     assert all(client_id in query.compile().params.values() for query in statements)
     assert "clients.enabled IS true" in str(statements[0])
 
